@@ -6,6 +6,7 @@ import math
 
 import pytest
 import torch
+from scipy.stats import binomtest
 
 from learning_idk.threshold import (
     SUPPORTED_THRESH_FUNCS,
@@ -86,3 +87,23 @@ def test_learn_thresholds_keeps_coverage_when_accuracy_ties(dtype, capsys) -> No
     output = capsys.readouterr().out
     assert "Select Accuracy: 75.0" in output
     assert "Coverage: 100.0" in output
+
+
+@pytest.mark.parametrize("k, n", [(0, 1), (0, 4), (0, 5), (0, 100), (3, 20), (19, 20), (20, 20)])
+@pytest.mark.parametrize("delta", [0.01, 0.05, 0.5, 0.9])
+def test_wilson_cc_matches_one_sided_upper_bound(k, n, delta) -> None:
+    expected = binomtest(k, n, alternative="less").proportion_ci(
+        confidence_level=1 - delta, method="wilsoncc"
+    ).high
+    assert wilson_cc_bound(k, n, delta) == pytest.approx(expected, abs=1e-12)
+
+
+@pytest.mark.parametrize("n, viable", [(1, False), (4, False), (5, True)])
+def test_wilson_cc_zero_successes_still_need_enough_trials(n, viable) -> None:
+    preds = torch.zeros(n, dtype=torch.int64)
+    assert check_reject(preds, 1 - preds, delta=0.05, thresh_func="wilson_cc") is viable
+
+
+def test_empty_evaluation_has_no_coverage(capsys) -> None:
+    evaluate(torch.empty((0, 2)), torch.empty(0, dtype=torch.int64), torch.zeros(2))
+    assert "Coverage: nan" in capsys.readouterr().out

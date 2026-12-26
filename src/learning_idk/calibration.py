@@ -428,6 +428,11 @@ class ModelWithTemperature(nn.Module):
             )
 
 
+def _in_bin(scores: torch.Tensor, lower: torch.Tensor, upper: torch.Tensor) -> torch.Tensor:
+    """Use the same (lower, upper] confidence interval in metrics and diagrams."""
+    return scores.gt(lower.item()) & scores.le(upper.item())
+
+
 class ECE(nn.Module):
     """Expected Calibration Error.
 
@@ -490,7 +495,7 @@ class ECE(nn.Module):
         accuracies = predictions.eq(labels.int())
         ece = torch.zeros(1, device=logits.device)
         for bin_lower, bin_upper in zip(self.bin_lowers, self.bin_uppers):
-            in_bin = confidences.gt(bin_lower.item()) * confidences.le(bin_upper.item())
+            in_bin = _in_bin(confidences, bin_lower, bin_upper)
             prop_in_bin = in_bin.float().mean()
             if prop_in_bin.item() > 0:
                 accuracy_in_bin = accuracies[in_bin].float().mean()
@@ -576,13 +581,11 @@ class ECE(nn.Module):
         acc = preds == self.targets
 
         bin_precision = torch.zeros(self.n_bins)
-        prop_in_bin = torch.zeros(self.n_bins)
         count_in_bin = torch.zeros(self.n_bins)
         for i, (bin_lower, bin_upper) in enumerate(zip(self.bin_lowers, self.bin_uppers)):
-            in_bin = (conf >= bin_lower) * (conf <= bin_upper)
-            prop_in_bin[i] = in_bin.float().mean()
+            in_bin = _in_bin(conf, bin_lower, bin_upper)
             count_in_bin[i] = in_bin.sum()
-            if prop_in_bin[i] > 0:
+            if count_in_bin[i] > 0:
                 bin_precision[i] = (1.0 * acc[in_bin]).mean()
         return bin_precision, count_in_bin
 
@@ -647,15 +650,15 @@ class PerClassECE(nn.Module):
 
         for c in range(self.num_classes):
             class_idx = torch.where(predictions == c)[0]
+            if class_idx.numel() == 0:
+                continue
             class_confidences = confidences[class_idx]
             class_accuracies = accuracies[class_idx]
 
             for i, (bin_lower, bin_upper) in enumerate(
                 zip(self.bin_lowers, self.bin_uppers)
             ):
-                in_bin = class_confidences.gt(bin_lower.item()) * class_confidences.le(
-                    bin_upper.item()
-                )
+                in_bin = _in_bin(class_confidences, bin_lower, bin_upper)
                 self.count_in_bin[c, i] = in_bin.sum()
                 self.prop_in_bin[c, i] = in_bin.float().mean()
                 if self.count_in_bin[c, i].item() > 0:
@@ -747,12 +750,10 @@ class PerClassECE(nn.Module):
         acc = preds[class_idx] == self.targets[class_idx]
 
         bin_precision = torch.zeros(self.n_bins)
-        prop_in_bin = torch.zeros(self.n_bins)
         count_in_bin = torch.zeros(self.n_bins)
         for i, (bin_lower, bin_upper) in enumerate(zip(self.bin_lowers, self.bin_uppers)):
-            in_bin = (conf[class_idx] >= bin_lower) * (conf[class_idx] <= bin_upper)
-            prop_in_bin[i] = in_bin.float().mean()
+            in_bin = _in_bin(conf[class_idx], bin_lower, bin_upper)
             count_in_bin[i] = in_bin.sum()
-            if prop_in_bin[i] > 0:
+            if count_in_bin[i] > 0:
                 bin_precision[i] = acc[in_bin].float().mean()
         return bin_precision, count_in_bin

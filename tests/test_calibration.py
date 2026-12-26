@@ -6,7 +6,7 @@ import pytest
 import torch
 from torch.utils.data import DataLoader, TensorDataset
 
-from learning_idk.calibration import ModelWithTemperature
+from learning_idk.calibration import ECE, ModelWithTemperature, PerClassECE
 
 
 def test_temperature_scale_per_class_applies_predicted_class_temperature() -> None:
@@ -58,3 +58,29 @@ def test_set_temperature_grid_per_class_returns_temperature_per_logit_class() ->
     assert temps.shape == (3,)
     scaled = model(logits)
     assert scaled.shape == logits.shape
+
+
+def test_diagrams_use_the_same_right_closed_bins_as_ece() -> None:
+    # The two interior edges, an adjacent score and the upper endpoint.
+    scores = torch.tensor([[0.5, 0.5], [0.75, 0.25], [0.24, 0.76], [0.0, 1.0]])
+    labels = torch.tensor([0, 1, 1, 0])
+    metric = ECE(n_bins=4)
+    assert metric(scores, labels, sm=True).item() == pytest.approx(0.5025)
+    precision, counts = metric.get_full_range_bin_precision()
+    assert counts.tolist() == [0, 1, 1, 2]
+    assert precision.tolist() == [0, 1, 0, 0.5]
+
+    by_class = PerClassECE(n_bins=4)
+    by_class(scores, labels, sm=True)
+    for c in range(2):
+        precision_c, counts_c = by_class.get_full_range_bin_precision(c)
+        torch.testing.assert_close(counts_c, by_class.count_in_bin[c])
+        torch.testing.assert_close(precision_c, by_class.bin_accuracy[c])
+    torch.testing.assert_close(by_class.count_in_bin.sum(0), counts)
+
+
+def test_class_without_predictions_has_empty_bins() -> None:
+    metric = PerClassECE(n_bins=2)
+    metric(torch.tensor([[0.5, 0.5]]), torch.tensor([0]), sm=True)
+    assert metric.prop_in_bin[1].tolist() == [0, 0]
+    assert metric.get_full_range_bin_precision(1)[1].tolist() == [0, 0]

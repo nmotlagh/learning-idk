@@ -147,18 +147,17 @@ def wilson_cc_bound(k: int, n: int, delta: float = DELTA) -> float:
     """
     if n <= 0:
         raise ValueError("n must be > 0 for Wilson bound computation.")
+    # Only all-success samples have an upper endpoint fixed at one.
+    # With zero successes the corrected score still has a positive upper root.
+    if k == n:
+        return 1.0
     p = k / n
     q = 1.0 - p
     z = stats.norm.isf(delta)
     z2 = z**2
     denom = 2 * (n + z2)
     num = 2.0 * n * p + z2 + 1.0 + z * np.sqrt(z2 + 2 - 1.0 / n + 4 * p * (n * q - 1))
-    bound = num / denom
-    if p == 0:
-        bound = 0.0
-    elif p == 1:
-        bound = 1.0
-    return bound
+    return float(num / denom)
 
 
 def learn_thresholds(
@@ -335,7 +334,8 @@ def evaluate(
         racc = accuracy(preds[reject_idx] == targets[reject_idx])
     else:
         racc = float("nan")
-    cov = float(select_idx.numel() / (select_idx.numel() + reject_idx.numel()))
+    total = select_idx.numel() + reject_idx.numel()
+    cov = select_idx.numel() / total if total else float("nan")
     print(f"Select Accuracy: {sacc * 100 :.1f}")
     print(f"Reject Accuracy: {racc * 100 :.1f}")
     print(f"Coverage: {cov * 100 :.1f}")
